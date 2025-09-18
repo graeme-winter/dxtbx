@@ -10,6 +10,7 @@ import h5py
 import numpy as np
 import nxmx
 
+import dxtbx.nexus
 from dxtbx.format.FormatNXmx import FormatNXmx
 
 logger = logging.getLogger(__name__)
@@ -159,3 +160,29 @@ class FormatNXmxDLS(FormatNXmx):
                 # https://jira.diamond.ac.uk/browse/MXGDA-3675
                 nxdetector.pixel_mask = None
         return nxmx_obj
+
+    def get_raw_data(self, index):
+        nxmx_obj = self._get_nxmx(self._cached_file_handle)
+        nxdata = nxmx_obj.entries[0].data[0]
+        nxdetector = nxmx_obj.entries[0].instruments[0].detectors[0]
+        raw_data = dxtbx.nexus.get_raw_data(
+            nxdata, nxdetector, index, bit_depth=self._bit_depth_readout
+        )
+        if self._bit_depth_readout:
+            # if 32 bit then it is a signed int, I think if 8, 16 then it is
+            # unsigned with the highest two values assigned as masking values
+            if self._bit_depth_readout == 32:
+                top = 2**31
+            else:
+                top = 2**self._bit_depth_readout
+            for data in raw_data:
+                d1d = data.as_1d()
+                d1d.set_selected(d1d == top - 1, -1)
+                d1d.set_selected(d1d == top - 2, -2)
+
+        # hack for JUNGFRAU
+        for data in raw_data:
+            data = data.as_1d()
+            data.set_selected(data == 0x8000, -1)
+
+        return raw_data
